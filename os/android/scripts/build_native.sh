@@ -21,12 +21,16 @@ case "$(uname -s)" in
     _dxc_path="$(winpath "$REPO/out/host-tools/dxc/bin/x64")"
     ;;
   *)
-    _spirv_val="$ANDROID_NDK/shader-tools/linux-x86_64/spirv-val"
+    if [ -x "$ANDROID_NDK/shader-tools/linux-x86_64/spirv-val" ]; then
+      _spirv_val="$ANDROID_NDK/shader-tools/linux-x86_64/spirv-val"
+    else
+      _spirv_val="$(command -v spirv-val || true)"
+    fi
     _glslang="$REPO/out/host-tools/glslang/bin/glslangValidator"
     _dxc_path="$REPO/out/host-tools/dxc/lib"
     ;;
 esac
-"$APP_DIR/scripts/setup_host_tools.sh"
+bash "$APP_DIR/scripts/setup_host_tools.sh"
 
 # Default flags tuned for Snapdragon 6 Gen 1 (SM6450, 4x Cortex-A78 + 4x A55):
 # verified ISA features on device + native ELF TLS (API 29+).
