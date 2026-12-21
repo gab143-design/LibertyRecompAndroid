@@ -1,0 +1,92 @@
+name: Android Build (Reno 13F)
+
+on:
+  push:
+    branches: [reno13f-opt]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    name: Build arm64-v8a APK (Release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk
+          df -h
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build tools
+        run: |
+          python3 -m pip install 'cmake>=3.29,<5' ninja
+          sudo apt-get update
+          sudo apt-get install -y zip unzip curl
+
+      - name: Install Android SDK 35 and NDK r29
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865"
+          df -h
+
+      - name: Initialize pinned dependencies and patches
+        run: |
+          python3 tools/setup_repo.py
+          df -h
+
+      - name: Build Vulkan driver proxy
+        run: bash os/android/scripts/build_driver_proxy.sh
+
+      - name: Build native libraries (Release, SM6450/Cortex-A78)
+        run: STRIP=1 BUILD_TYPE=Release bash os/android/scripts/build_native.sh 4
+
+      - name: Package APK (Release)
+        run: |
+          chmod +x os/android/gradlew
+          rm -f os/android/app/build/outputs/apk/release/app-release.apk
+          bash os/android/scripts/build_apk.sh release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LibertyRecomp-Reno13F-arm64-apk
+          path: os/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload CMake logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cmake-logs-android-failure
+          path: |
+            out/build/**/CMakeFiles/CMakeOutput.log
+            out/build/**/CMakeFiles/CMakeError.log
+            out/build/**/CMakeCache.txt
+            out/build/**/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: ignore
+          retention-days: 7
