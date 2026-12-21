@@ -31,9 +31,9 @@
 #include <rex/cvar.h>
 
 REXCVAR_DEFINE_UINT32(gta4_thread_pinning, 0, "GTA IV/Performance",
-                      "Give the N busiest threads a big core each and keep the others off them "
-                      "(0 = leave scheduling to Android)")
-    .range(0, 4);
+                      "Pin the N busiest threads to big cores (pooled on homogeneous 4+ big-core "
+                      "SoCs, 1-to-1 on asymmetric SoCs) and keep others on little cores (0 = off)")
+    .range(0, 6);
 
 namespace {
 
@@ -70,7 +70,14 @@ ThreadStat ReadThreadStat(pid_t tid) {
   return {utime + stime, nice <= -16 ||policy == 1 || policy == 2};
 }
 
-std::vector<int> CoresByMaxFrequency() {
+struct CpuClusterInfo {
+  std::vector<int> all;
+  std::vector<int> big;
+  std::vector<int> little;
+  bool homogeneous_big = false;
+};
+
+CpuClusterInfo DetectCpuClusters() {
   std::vector<std::pair<long, int>> cores;
   const long count = sysconf(_SC_NPROCESSORS_CONF);
   for (int cpu = 0; cpu < count && cpu < CPU_SETSIZE; ++cpu) {
@@ -85,9 +92,29 @@ std::vector<int> CoresByMaxFrequency() {
   }
   std::stable_sort(cores.begin(), cores.end(),
                    [](const auto& a, const auto& b) { return a.first > b.first; });
-  std::vector<int> result;
-  for (const auto& [frequency, cpu] : cores) result.push_back(cpu);
-  return result;
+  CpuClusterInfo info;
+  if (cores.empty()) return info;
+  const long min_freq = cores.back().first;
+  long big_min_freq = 0;
+  long big_max_freq = 0;
+  for (const auto& [frequency, cpu] : cores) {
+    info.all.push_back(cpu);
+    if (frequency > min_freq) {
+      if (info.big.empty()) {
+        big_max_freq = frequency;
+        big_min_freq = frequency;
+      } else {
+        big_min_freq = std::min(big_min_freq, frequency);
+        big_max_freq = std::max(big_max_freq, frequency);
+      }
+      info.big.push_back(cpu);
+    } else {
+      info.little.push_back(cpu);
+    }
+  }
+  info.homogeneous_big = info.big.size() >= 4 && !info.little.empty() &&
+                         big_max_freq == big_min_freq;
+  return info;
 }
 
 void SetAffinity(pid_t tid, const cpu_set_t& set) {
@@ -95,13 +122,24 @@ void SetAffinity(pid_t tid, const cpu_set_t& set) {
 }
 
 void PinningLoop() {
-  const std::vector<int> cores = CoresByMaxFrequency();
+  const CpuClusterInfo cluster = DetectCpuClusters();
+  const std::vector<int>& cores = cluster.all;
   if (cores.size() < 6) return;
+  cpu_set_t all;
+  CPU_ZERO(&all);
+  for (int cpu : cores) CPU_SET(cpu, &all);
+  cpu_set_t big_set;
+  CPU_ZERO(&big_set);
+  for (int cpu : cluster.big) CPU_SET(cpu, &big_set);
+  cpu_set_t little_set;
+  CPU_ZERO(&little_set);
+  for (int cpu : cluster.little) CPU_SET(cpu, &little_set);
   std::unordered_map<pid_t, uint64_t> previous;
   uint32_t applied = 0;
   for (;;) {
     std::this_thread::sleep_for(std::chrono::seconds(2));
-    const uint32_t pinned = std::min<uint32_t>(REXCVAR_GET(gta4_thread_pinning), 4);
+    const uint32_t raw_pinned = std::min<uint32_t>(REXCVAR_GET(gta4_thread_pinning), 6);
+    const uint32_t pinned = cluster.homogeneous_big ? raw_pinned : std::min<uint32_t>(raw_pinned, 4);
     std::vector<std::pair<uint64_t, pid_t>> usage;
     std::vector<pid_t> audio;
     std::unordered_map<pid_t, uint64_t> current;
@@ -132,7 +170,9 @@ void PinningLoop() {
       cpu_set_t set;
       CPU_ZERO(&set);
       if (!pinned) {
-        for (int cpu : cores) CPU_SET(cpu, &set);
+        set = all;
+      } else if (cluster.homogeneous_big) {
+        set = (i < pinned) ? big_set : little_set;
       } else if (i < pinned) {
         CPU_SET(cores[i], &set);
       } else {
@@ -140,13 +180,20 @@ void PinningLoop() {
       }
       SetAffinity(usage[i].second, set);
     }
-    cpu_set_t all;
-    CPU_ZERO(&all);
-    for (int cpu : cores) CPU_SET(cpu, &all);
     for (pid_t tid : audio) SetAffinity(tid, all);
     if (pinned != applied) {
-      __android_log_print(ANDROID_LOG_WARN, "LibertyRecomp", "thread-pinning: %u threads on cores %d,%d,%d",
-                          pinned, cores[0], cores[1], cores[2]);
+      if (cluster.homogeneous_big && pinned > 0) {
+        const int first_big = cluster.big.front();
+        const int last_big = cluster.big.back();
+        __android_log_print(
+            ANDROID_LOG_WARN, "LibertyRecomp",
+            "thread-pinning: pooled top %u threads across %zu big cores (%d..%d), rest on little",
+            pinned, cluster.big.size(), first_big, last_big);
+      } else {
+        __android_log_print(ANDROID_LOG_WARN, "LibertyRecomp",
+                            "thread-pinning: %u threads on cores %d,%d,%d", pinned, cores[0],
+                            cores[1], cores[2]);
+      }
     }
     applied = pinned;
   }

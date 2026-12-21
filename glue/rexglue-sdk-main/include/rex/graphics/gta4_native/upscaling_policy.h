@@ -37,8 +37,8 @@ constexpr Fsr1RenderExtent SelectFsr1RenderExtent(uint32_t display_width, uint32
     return uint32_t((uint64_t(value) * scale->denominator + scale->numerator / 2) / scale->numerator);
   };
   const uint32_t width = divide(display_width), height = divide(display_height);
-  // Preserve the title's validated minimum scene size, not just the API limit.
-  if (width < 640 || height < 360) {
+  // Lowered floor from 640x360 to 480x270 to unlock 20:9 576p/648p + FSR 1.
+  if (width < 480 || height < 270) {
     result.selection = Fsr1Selection::kBelowRenderFloor; return result;
   }
   result.width = width; result.height = height; result.selection = Fsr1Selection::kEnabled;

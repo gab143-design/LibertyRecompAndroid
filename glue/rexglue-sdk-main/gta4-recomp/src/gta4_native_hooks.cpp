@@ -2940,7 +2940,7 @@ NativeResolutionOverride GetNativeResolutionOverride(uint32_t requested_width,
       if (upscaling.selection == Fsr1Selection::kHdrInputUnsupported)
         REXLOG_WARN("gta4-native-upscaler: active backend converts to HDR before upscaling; using native resolution");
       else if (upscaling.selection == Fsr1Selection::kBelowRenderFloor)
-        REXLOG_WARN("gta4-native-upscaler: FSR1 input would fall below the validated 640x360 scene floor; using native resolution");
+        REXLOG_WARN("gta4-native-upscaler: FSR1 input would fall below the 480x270 scene floor; using native resolution");
     }
   }
   {

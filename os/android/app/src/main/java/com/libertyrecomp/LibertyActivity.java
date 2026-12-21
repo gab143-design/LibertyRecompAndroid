@@ -70,6 +70,8 @@ public class LibertyActivity extends SDLActivity {
     static final String EXTRA_DEBUG_LOG = "debug_log";
     /** Launcher "Performance test settings": no sun shadow map. */
     static final String EXTRA_SHADOWS_OFF = "perf_shadows_off";
+    /** Launcher "Performance test settings": sun shadow redraw interval in frames (0 = off). */
+    static final String EXTRA_SHADOW_INTERVAL = "perf_shadow_interval";
     /** Launcher "Performance test settings": fixed 0.5 draw distance. */
     static final String EXTRA_HALF_DRAW_DISTANCE = "perf_half_draw_distance";
     /** Launcher "Performance test settings": GPU held at its highest clock. */
@@ -216,8 +218,12 @@ public class LibertyActivity extends SDLActivity {
     // args.txt for this run (the file itself is left as it is).
     private void applyPerformanceTestArguments(List<String> arguments) {
         Intent intent = getIntent();
-        if (intent == null || !intent.hasExtra(EXTRA_SHADOWS_OFF)) return;
+        if (intent == null || (!intent.hasExtra(EXTRA_SHADOWS_OFF)
+                && !intent.hasExtra(EXTRA_SHADOW_INTERVAL))) return;
         boolean shadowsOff = intent.getBooleanExtra(EXTRA_SHADOWS_OFF, false);
+        int shadow = intent.hasExtra(EXTRA_SHADOW_INTERVAL)
+                ? Math.max(0, Math.min(intent.getIntExtra(EXTRA_SHADOW_INTERVAL, 1), 3))
+                : (shadowsOff ? 0 : 1);
         // 0 = off.
         int water = Math.max(0, Math.min(intent.getIntExtra(EXTRA_WATER_REFLECTION_INTERVAL, 1), 3));
         int environment =
@@ -225,7 +231,7 @@ public class LibertyActivity extends SDLActivity {
         arguments.removeIf(a -> a.startsWith("--gta4_native_shadow_interval")
                 || a.startsWith("--gta4_native_water_reflection_interval")
                 || a.startsWith("--gta4_native_environment_reflection_interval"));
-        arguments.add("--gta4_native_shadow_interval=" + (shadowsOff ? 0 : 1));
+        arguments.add("--gta4_native_shadow_interval=" + shadow);
         arguments.removeIf(a -> a.startsWith("--android_gpu_turbo"));
         arguments.add("--android_gpu_turbo=" + intent.getBooleanExtra(EXTRA_GPU_TURBO, false));
         // Only adds: safe mode can also come from args.txt (scripts/regress.sh --safe).
@@ -511,7 +517,6 @@ public class LibertyActivity extends SDLActivity {
             {"--gta4_frame_limit=30", null},
             {"--gta4_motion_blur=false", null},
             {"# Native 720p (the console's resolution); the presenter scales it to the panel.", null},
-            {"--gta4_output_height_cap=720", null},
             {"# 30 FPS with VSync: 30 divides the 60 Hz panel evenly.", null},
             {"--gta4_present_mode=vsync", null},
             {"--gta4_fsr1_quality=quality", null},
@@ -522,9 +527,7 @@ public class LibertyActivity extends SDLActivity {
      * (it saves every non-default value); the Display menu never writes them.
      * native.toml's cap kept capping the menu's resolution choice at 720 lines.
      */
-    private static final String[] CONFIG_LINE_REMOVALS = {
-            "gta4_output_height_cap = 720",
-    };
+    private static final String[] CONFIG_LINE_REMOVALS = {};
 
     /**
      * Saved values reset once, on the first launch of 0.5.9.1: until then the

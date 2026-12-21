@@ -97,10 +97,11 @@ final class DriverBridge {
             } catch (IOException | RuntimeException e) {
                 Log.e(TAG, "custom driver unusable, using the bundled Turnip", e);
                 mode = TURNIP;
+                library = LIBRARY;
                 custom = true;
             }
         }
-        if (custom && LIBRARY.equals(library)) {
+        if (TURNIP.equals(mode)) {
             try {
                 driverDir = prepareBundle(context);
             } catch (IOException | RuntimeException e) {

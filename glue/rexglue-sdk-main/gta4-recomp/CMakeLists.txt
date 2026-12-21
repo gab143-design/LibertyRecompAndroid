@@ -390,9 +390,11 @@ elseif(ANDROID)
     # -O3 for the recompiled game (nfsmw-android builds its game code so).
     target_compile_options(LibertyRecomp PRIVATE $<$<CONFIG:RELWITHDEBINFO>:-O3>)
     option(LIBERTY_ANDROID_THINLTO "ThinLTO for libmain on Android" ON)
+    set(LIBERTY_ANDROID_THINLTO_JOBS "4" CACHE STRING "ThinLTO linker jobs on Android")
     if(LIBERTY_ANDROID_THINLTO)
         target_compile_options(LibertyRecomp PRIVATE -flto=thin)
-        target_link_options(LibertyRecomp PRIVATE -flto=thin "-Wl,--thinlto-jobs=8"
+        target_link_options(LibertyRecomp PRIVATE -flto=thin
+            "-Wl,--thinlto-jobs=${LIBERTY_ANDROID_THINLTO_JOBS}"
             "-Wl,--thinlto-cache-dir=${CMAKE_BINARY_DIR}/thinlto-cache")
     endif()
     # Profile-guided optimization: "generate" builds the recording libmain
