@@ -31309,7 +31309,8 @@ bool Gta4NativeGraphicsSystem::RecordNativeFrame(
           g_water_reflection_draws_culled.fetch_add(1, std::memory_order_relaxed);
           continue;
         }
-        if (range == performance::GpuRange::kRetailWarpShadow &&
+        if ((range == performance::GpuRange::kRetailWarpShadow ||
+             shadow_map_draw(queued_command)) &&
             draw.index_count < shadow_min_indices) {
           g_shadow_draws_culled.fetch_add(1, std::memory_order_relaxed);
           continue;
@@ -31327,7 +31328,9 @@ bool Gta4NativeGraphicsSystem::RecordNativeFrame(
       const performance::GpuRange range = performance_range_for_command(queued_command);
       if ((skip_water_reflection && range == performance::GpuRange::kWaterReflections) ||
           (skip_environment_reflection && range == performance::GpuRange::kEnvironmentReflections) ||
-          (skip_shadows && range == performance::GpuRange::kRetailWarpShadow)) {
+          (skip_shadows && (range == performance::GpuRange::kRetailWarpShadow ||
+                            (queued_command.type != CommandType::kResolve &&
+                             shadow_map_draw(queued_command))))) {
         continue;
       }
     }

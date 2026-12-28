@@ -30,7 +30,7 @@
 
 #include <rex/cvar.h>
 
-REXCVAR_DEFINE_UINT32(gta4_thread_pinning, 0, "GTA IV/Performance",
+REXCVAR_DEFINE_UINT32(gta4_thread_pinning, 6, "GTA IV/Performance",
                       "Pin the N busiest threads to big cores (pooled on homogeneous 4+ big-core "
                       "SoCs, 1-to-1 on asymmetric SoCs) and keep others on little cores (0 = off)")
     .range(0, 6);

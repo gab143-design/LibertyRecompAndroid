@@ -1038,6 +1038,12 @@ public class LauncherActivity extends Activity {
     private static final String PERF_SAFE_MODE = "safe_mode";
     private static final String PERF_WATER_REFLECTIONS = "water_reflection_interval";
     private static final String PERF_OTHER_REFLECTIONS = "other_reflection_interval";
+    private static final String PERF_THREAD_POOLING = "thread_pooling_a78";
+    private static final String PERF_FP16_SHADERS = "fp16_shaders";
+    private static final String PERF_SKIP_BARRIERS = "skip_attachment_barriers";
+    private static final String PERF_RESOLVE_SWAP = "resolve_swap";
+    private static final String PERF_LAZY_RESOLVES = "lazy_resolves";
+    private static final String PERF_SHADOW_CASCADES = "shadow_cascades";
 
     private android.content.SharedPreferences perfTestPreferences() {
         return getSharedPreferences(PERF_PREFERENCES, Context.MODE_PRIVATE);
@@ -1075,8 +1081,12 @@ public class LauncherActivity extends Activity {
                 : (perf.getBoolean(PERF_SHADOWS_OFF, false) ? 0 : 1);
         android.widget.CheckBox turbo = styledCheck("GPU turbo",
                 "Keeps the Adreno GPU at its highest clock. More heat and battery use.",
-                perf.getBoolean(PERF_GPU_TURBO, false));
+                perf.getBoolean(PERF_GPU_TURBO, true));
         panel.addView(turbo, matchWrap(dp(4)));
+        android.widget.CheckBox threadPool = styledCheck("4xA78 cluster thread pooling",
+                "Pools top 6 game/render threads across the 4 big cores (+7-10% FPS on SM6450).",
+                perf.getBoolean(PERF_THREAD_POOLING, true));
+        panel.addView(threadPool, matchWrap(dp(4)));
         android.widget.CheckBox sustained = styledCheck("Sustained performance mode",
                 "Asks Android for steady clocks the device can hold without throttling "
                         + "(where supported). Cooler, but the peak speed may be lower.",
@@ -1085,19 +1095,37 @@ public class LauncherActivity extends Activity {
         android.widget.CheckBox thermalGuard = styledCheck("Thermal guard",
                 "Lowers the draw distance before the device starts throttling and restores it "
                         + "after it has cooled down.",
-                perf.getBoolean(PERF_THERMAL_GUARD, false));
+                perf.getBoolean(PERF_THERMAL_GUARD, true));
         panel.addView(thermalGuard, matchWrap(dp(4)));
+        android.widget.CheckBox fp16 = styledCheck("FP16 pixel shaders (experimental)",
+                "Marks pixel shader math RelaxedPrecision (Adreno 710 runs FP16 at 2x rate).",
+                perf.getBoolean(PERF_FP16_SHADERS, false));
+        panel.addView(fp16, matchWrap(dp(4)));
+        android.widget.CheckBox skipBarriers = styledCheck("Skip same-layout barriers (Turnip)",
+                "Drops redundant attachment barriers between passes on Turnip sysmem.",
+                perf.getBoolean(PERF_SKIP_BARRIERS, false));
+        panel.addView(skipBarriers, matchWrap(dp(4)));
+        android.widget.CheckBox resolveSwap = styledCheck("Resolve swap (experimental)",
+                "Swaps surface/texture images instead of copying on full resolve-then-clear.",
+                perf.getBoolean(PERF_RESOLVE_SWAP, false));
+        panel.addView(resolveSwap, matchWrap(dp(4)));
+        android.widget.CheckBox lazyResolves = styledCheck("Lazy resolves (experimental)",
+                "Skips resolves into textures unused for 120 frames.",
+                perf.getBoolean(PERF_LAZY_RESOLVES, false));
+        panel.addView(lazyResolves, matchWrap(dp(4)));
         android.widget.CheckBox safeMode = styledCheck("Safe mode (for bug reports)",
                 "Turns off the port's speed shortcuts and gameplay tweaks. Slower. If a bug is "
                         + "gone in safe mode, mention it in your issue.",
                 perf.getBoolean(PERF_SAFE_MODE, false));
         panel.addView(safeMode, matchWrap(dp(4)));
 
+        RadioGroup cascades = cascadeChoice(panel, "Shadow cascades",
+                perf.getInt(PERF_SHADOW_CASCADES, 0), 4000);
         RadioGroup shadows = intervalChoice(panel, "Sun shadows", savedShadows, 3000);
         RadioGroup water = intervalChoice(panel, "Water reflections",
-                perf.getInt(PERF_WATER_REFLECTIONS, 1), 1000);
+                perf.getInt(PERF_WATER_REFLECTIONS, 3), 1000);
         RadioGroup other = intervalChoice(panel, "Other reflections (cars, windows)",
-                perf.getInt(PERF_OTHER_REFLECTIONS, 1), 2000);
+                perf.getInt(PERF_OTHER_REFLECTIONS, 3), 2000);
         panel.addView(text("Off: the surface shows a plain colour instead of a reflection.",
                 12, R.color.picker_muted), matchWrap(dp(4)));
 
@@ -1126,9 +1154,15 @@ public class LauncherActivity extends Activity {
                     .putInt(PERF_SHADOW_INTERVAL, shadowInterval)
                     .putBoolean(PERF_SHADOWS_OFF, shadowInterval == 0)
                     .putBoolean(PERF_GPU_TURBO, turbo.isChecked())
+                    .putBoolean(PERF_THREAD_POOLING, threadPool.isChecked())
                     .putBoolean(PERF_SUSTAINED, sustained.isChecked())
                     .putBoolean(PERF_THERMAL_GUARD, thermalGuard.isChecked())
+                    .putBoolean(PERF_FP16_SHADERS, fp16.isChecked())
+                    .putBoolean(PERF_SKIP_BARRIERS, skipBarriers.isChecked())
+                    .putBoolean(PERF_RESOLVE_SWAP, resolveSwap.isChecked())
+                    .putBoolean(PERF_LAZY_RESOLVES, lazyResolves.isChecked())
                     .putBoolean(PERF_SAFE_MODE, safeMode.isChecked())
+                    .putInt(PERF_SHADOW_CASCADES, checkedCascade(cascades, 4000))
                     .putInt(PERF_WATER_REFLECTIONS, checkedInterval(water, 1000))
                     .putInt(PERF_OTHER_REFLECTIONS, checkedInterval(other, 2000))
                     .apply();
@@ -1198,6 +1232,37 @@ public class LauncherActivity extends Activity {
         return interval >= 0 && interval <= 3 ? interval : 1;
     }
 
+    // Stock (5) / 4 / 3 cascades; radio ids are base + 10 + count (0 = stock).
+    private RadioGroup cascadeChoice(LinearLayout panel, String title, int current, int idBase) {
+        TextView heading = text(title, 15, R.color.picker_text);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        panel.addView(heading, matchWrap(dp(14)));
+        RadioGroup group = new RadioGroup(this);
+        String[] labels = {"Stock (5)", "4 cascades", "3 cascades"};
+        int[] values = {0, 4, 3};
+        for (int i = 0; i < labels.length; ++i) {
+            RadioButton choice = new RadioButton(this);
+            choice.setId(idBase + 10 + values[i]);
+            choice.setText(labels[i]);
+            choice.setTextColor(color(R.color.picker_text));
+            choice.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            choice.setPadding(dp(6), dp(6), dp(6), dp(6));
+            choice.setBackground(focusBackground(Color.TRANSPARENT));
+            choice.setFocusable(true);
+            group.addView(choice);
+        }
+        boolean known = false;
+        for (int v : values) known |= v == current;
+        group.check(idBase + 10 + (known ? current : 0));
+        panel.addView(group, matchWrap(dp(4)));
+        return group;
+    }
+
+    private static int checkedCascade(RadioGroup group, int idBase) {
+        int value = group.getCheckedRadioButtonId() - idBase - 10;
+        return (value == 3 || value == 4) ? value : 0;
+    }
+
     private void play(boolean debugLog) {
         if (mBusy) return;
         if (Installer.running()) {
@@ -1226,15 +1291,27 @@ public class LauncherActivity extends Activity {
                 intent.putExtra(LibertyActivity.EXTRA_SHADOWS_OFF, shadowInterval == 0);
                 intent.putExtra(LibertyActivity.EXTRA_HALF_DRAW_DISTANCE,
                         perf.getBoolean(PERF_HALF_DRAW_DISTANCE, false));
-                intent.putExtra(LibertyActivity.EXTRA_GPU_TURBO, perf.getBoolean(PERF_GPU_TURBO, false));
+                intent.putExtra(LibertyActivity.EXTRA_GPU_TURBO, perf.getBoolean(PERF_GPU_TURBO, true));
+                intent.putExtra(LibertyActivity.EXTRA_THREAD_POOLING,
+                        perf.getBoolean(PERF_THREAD_POOLING, true));
                 intent.putExtra(LibertyActivity.EXTRA_SUSTAINED, perf.getBoolean(PERF_SUSTAINED, false));
                 intent.putExtra(LibertyActivity.EXTRA_THERMAL_GUARD,
-                        perf.getBoolean(PERF_THERMAL_GUARD, false));
+                        perf.getBoolean(PERF_THERMAL_GUARD, true));
+                intent.putExtra(LibertyActivity.EXTRA_FP16_SHADERS,
+                        perf.getBoolean(PERF_FP16_SHADERS, false));
+                intent.putExtra(LibertyActivity.EXTRA_SKIP_BARRIERS,
+                        perf.getBoolean(PERF_SKIP_BARRIERS, false));
+                intent.putExtra(LibertyActivity.EXTRA_RESOLVE_SWAP,
+                        perf.getBoolean(PERF_RESOLVE_SWAP, false));
+                intent.putExtra(LibertyActivity.EXTRA_LAZY_RESOLVES,
+                        perf.getBoolean(PERF_LAZY_RESOLVES, false));
+                intent.putExtra(LibertyActivity.EXTRA_SHADOW_CASCADES,
+                        perf.getInt(PERF_SHADOW_CASCADES, 0));
                 intent.putExtra(LibertyActivity.EXTRA_SAFE_MODE, perf.getBoolean(PERF_SAFE_MODE, false));
                 intent.putExtra(LibertyActivity.EXTRA_WATER_REFLECTION_INTERVAL,
-                        perf.getInt(PERF_WATER_REFLECTIONS, 1));
+                        perf.getInt(PERF_WATER_REFLECTIONS, 3));
                 intent.putExtra(LibertyActivity.EXTRA_OTHER_REFLECTION_INTERVAL,
-                        perf.getInt(PERF_OTHER_REFLECTIONS, 1));
+                        perf.getInt(PERF_OTHER_REFLECTIONS, 3));
                 startActivity(intent);
             });
         }, "LaunchGame").start();

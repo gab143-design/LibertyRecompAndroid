@@ -85,6 +85,13 @@ public class LibertyActivity extends SDLActivity {
     /** Launcher "Performance test settings": reflection intervals in frames. */
     static final String EXTRA_WATER_REFLECTION_INTERVAL = "perf_water_reflection_interval";
     static final String EXTRA_OTHER_REFLECTION_INTERVAL = "perf_other_reflection_interval";
+    /** Launcher "Performance test settings": Reno 13F / Adreno 710 tuning extras. */
+    static final String EXTRA_THREAD_POOLING = "perf_thread_pooling";
+    static final String EXTRA_FP16_SHADERS = "perf_fp16_shaders";
+    static final String EXTRA_SKIP_BARRIERS = "perf_skip_barriers";
+    static final String EXTRA_RESOLVE_SWAP = "perf_resolve_swap";
+    static final String EXTRA_LAZY_RESOLVES = "perf_lazy_resolves";
+    static final String EXTRA_SHADOW_CASCADES = "perf_shadow_cascades";
     private boolean mDebugLog;
     private File mDebugLogFile;
 
@@ -248,6 +255,36 @@ public class LibertyActivity extends SDLActivity {
         }
         arguments.add("--gta4_native_water_reflection_interval=" + water);
         arguments.add("--gta4_native_environment_reflection_interval=" + environment);
+        if (intent.hasExtra(EXTRA_THREAD_POOLING)) {
+            arguments.removeIf(a -> a.startsWith("--gta4_thread_pinning"));
+            arguments.add("--gta4_thread_pinning="
+                    + (intent.getBooleanExtra(EXTRA_THREAD_POOLING, true) ? 6 : 0));
+        }
+        if (intent.hasExtra(EXTRA_FP16_SHADERS)) {
+            arguments.removeIf(a -> a.startsWith("--gta4_native_fs_relaxed_precision"));
+            arguments.add("--gta4_native_fs_relaxed_precision="
+                    + intent.getBooleanExtra(EXTRA_FP16_SHADERS, false));
+        }
+        if (intent.hasExtra(EXTRA_SKIP_BARRIERS)) {
+            arguments.removeIf(a -> a.startsWith("--gta4_native_skip_attachment_barriers"));
+            arguments.add("--gta4_native_skip_attachment_barriers="
+                    + intent.getBooleanExtra(EXTRA_SKIP_BARRIERS, false));
+        }
+        if (intent.hasExtra(EXTRA_RESOLVE_SWAP)) {
+            arguments.removeIf(a -> a.startsWith("--gta4_native_resolve_swap"));
+            arguments.add("--gta4_native_resolve_swap="
+                    + intent.getBooleanExtra(EXTRA_RESOLVE_SWAP, false));
+        }
+        if (intent.hasExtra(EXTRA_LAZY_RESOLVES)) {
+            arguments.removeIf(a -> a.startsWith("--gta4_native_lazy_resolves"));
+            arguments.add("--gta4_native_lazy_resolves="
+                    + intent.getBooleanExtra(EXTRA_LAZY_RESOLVES, false));
+        }
+        if (intent.hasExtra(EXTRA_SHADOW_CASCADES)) {
+            int cascades = Math.max(0, Math.min(intent.getIntExtra(EXTRA_SHADOW_CASCADES, 0), 5));
+            arguments.removeIf(a -> a.startsWith("--gta4_shadow_cascade_count"));
+            arguments.add("--gta4_shadow_cascade_count=" + cascades);
+        }
     }
 
     private void prepareEnvironment() {

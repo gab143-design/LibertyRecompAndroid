@@ -610,6 +610,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
     sem_init(&suspend_sem_, 0, 0);
 #if REX_PLATFORM_ANDROID
     android_pre_api_26_name_[0] = '\0';
+    native_tid_.store(gettid(), std::memory_order_release);
 #endif
   }
   bool Initialize(Thread::CreationParameters params, ThreadStartData* start_data) {
@@ -652,6 +653,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
     sem_init(&suspend_sem_, 0, 0);
 #if REX_PLATFORM_ANDROID
     android_pre_api_26_name_[0] = '\0';
+    native_tid_.store(gettid(), std::memory_order_release);
 #endif
   }
 
@@ -713,15 +715,16 @@ class PosixCondition<Thread> : public PosixConditionBase {
 
   uint32_t system_id() const { return static_cast<uint32_t>(thread_); }
 #if REX_PLATFORM_ANDROID
-  uint32_t native_tid() const { return static_cast<uint32_t>(pthread_gettid_np(thread_)); }
+  uint32_t native_tid() const { return static_cast<uint32_t>(native_tid_.load(std::memory_order_acquire)); }
 #endif
 
   uint64_t affinity_mask() {
     WaitStarted();
     cpu_set_t cpu_set;
 #if REX_PLATFORM_ANDROID
-    if (sched_getaffinity(pthread_gettid_np(thread_), sizeof(cpu_set_t), &cpu_set) != 0) {
-      assert_always();
+    const pid_t tid = native_tid_.load(std::memory_order_acquire);
+    if (tid <= 0 || sched_getaffinity(tid, sizeof(cpu_set_t), &cpu_set) != 0) {
+      return 0;
     }
 #else
     if (pthread_getaffinity_np(thread_, sizeof(cpu_set_t), &cpu_set) != 0) {
@@ -747,8 +750,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
       }
     }
 #if REX_PLATFORM_ANDROID
-    if (sched_setaffinity(pthread_gettid_np(thread_), sizeof(cpu_set_t), &cpu_set) != 0) {
-      assert_always();
+    const pid_t tid = native_tid_.load(std::memory_order_acquire);
+    if (tid <= 0 || sched_setaffinity(tid, sizeof(cpu_set_t), &cpu_set) != 0) {
+      return;
     }
 #else
     if (pthread_setaffinity_np(thread_, sizeof(cpu_set_t), &cpu_set) != 0) {
@@ -773,8 +777,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
     WaitStarted();
 #if REX_PLATFORM_ANDROID
     // Apps may not use SCHED_FIFO; only creation-flag requests land here.
+    const pid_t tid = native_tid_.load(std::memory_order_acquire);
     __android_log_print(ANDROID_LOG_WARN, "LibertyRecomp", "thread-priority-flag tid=%d value=%d",
-                        int(pthread_gettid_np(thread_)), new_priority);
+                        int(tid), new_priority);
     return;
 #endif
     sched_param param{};
@@ -815,14 +820,23 @@ class PosixCondition<Thread> : public PosixConditionBase {
     sigval value{};
     value.sival_ptr = this;
 #if REX_PLATFORM_ANDROID
-    int result = sigqueue(pthread_gettid_np(thread_),
-                          GetSystemSignal(SignalType::kThreadUserCallback), value);
+    pid_t tid = 0;
+    {
+      std::unique_lock<std::mutex> lock(state_mutex_);
+      if (state_ == State::kFinished) return;
+      tid = native_tid_.load(std::memory_order_acquire);
+    }
+    if (tid <= 0) return;
+    int result = sigqueue(tid, GetSystemSignal(SignalType::kThreadUserCallback), value);
+    if (result != 0 && errno != ESRCH) {
+      REXSYS_WARN("QueueUserCallback: signal delivery failed ({})", result);
+    }
 #else
     int result = pthread_sigqueue(thread_, GetSystemSignal(SignalType::kThreadUserCallback), value);
-#endif
     if (result != 0) {
       REXSYS_WARN("QueueUserCallback: signal delivery failed ({})", result);
     }
+#endif
   }
 
   bool DispatchQueuedUserCallbacks() {
@@ -970,6 +984,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
   std::deque<std::function<void()>> user_callbacks_;
   std::atomic<bool> has_pending_user_callbacks_{false};
 #if REX_PLATFORM_ANDROID
+  // Cached Linux TID so exited/detached pthread_t handles are never passed to
+  // Bionic's pthread_gettid_np (which aborts the process with SIGABRT).
+  std::atomic<pid_t> native_tid_{0};
   // Name accessible via name() on Android before API 26 which added
   // pthread_getname_np.
   mutable std::mutex android_pre_api_26_name_mutex_;
@@ -1348,6 +1365,9 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
   current_thread_condition_ = &thread->handle_;
   {
     std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);
+#if REX_PLATFORM_ANDROID
+    thread->handle_.native_tid_.store(gettid(), std::memory_order_release);
+#endif
     thread->handle_.suspend_count_ = create_suspended ? 1 : 0;
     thread->handle_.state_ = create_suspended ? State::kSuspended : State::kRunning;
     thread->handle_.state_signal_.notify_all();
@@ -1361,6 +1381,9 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
 
   {
     std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);
+#if REX_PLATFORM_ANDROID
+    thread->handle_.native_tid_.store(0, std::memory_order_release);
+#endif
     thread->handle_.state_ = State::kFinished;
   }
 
